@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Thermal Receipt Generator (80mm)</title>
+    <!-- Bootstrap 5 CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        :root {
+            --bg-color: #f0f2f5;
+        }
+        body { 
+            background-color: var(--bg-color); 
+            font-family: system-ui, -apple-system, sans-serif;
+            overflow-x: hidden;
+        }
+        
+        /* Receipt Wrapper - 80mm fixed width */
+        .receipt-wrapper {
+            background: #ffffff;
+            width: var(--r-width, 80mm);
+            min-height: 100mm;
+            margin: 0 auto;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.15);
+            color: #000000;
+            box-sizing: border-box;
+            position: relative;
+            /* Dynamic Spacing Variables (updated via JS) */
+            padding: var(--pad-t, 5mm) var(--pad-x, 5mm) var(--pad-b, 5mm) var(--pad-x, 5mm);
+            /* Ensure container expands to fit content */
+            display: flex;
+            flex-direction: column;
+        }
+
+        .gap-elem {
+            margin-top: var(--gap, 10px);
+            margin-bottom: var(--gap, 10px);
+        }
+
+        /* --- THEMES --- */
+        /* 1. Classic POS */
+        .style-classic { font-family: 'Courier New', Courier, monospace; }
+        
+        /* 2. Modern Minimal */
+        .style-modern { font-family: 'Inter', 'Helvetica Neue', Helvetica, Arial, sans-serif; }
+        .style-modern .r-divider { border-bottom: 1px solid #ddd; }
+        
+        /* 3. Bold Retail */
+        .style-bold { font-family: 'Impact', 'Arial Black', sans-serif; font-weight: bold; }
+        .style-bold .r-item-details, .style-bold .r-total-row, .style-bold .r-info { 
+            font-weight: normal; font-family: 'Arial', sans-serif; 
+        }
+        .style-bold .r-divider { border-bottom: 2px solid #000; }
+        
+        /* 4. Elegant */
+        .style-elegant { font-family: 'Georgia', serif; }
+        
+        /* 5. Ultra Compact */
+        .style-compact { font-family: 'Arial', sans-serif; font-size: 0.85em; }
+        .style-compact .gap-elem { margin-top: calc(var(--gap, 10px) / 2); margin-bottom: calc(var(--gap, 10px) / 2); }
+
+        /* Black & White Filter for Preview */
+        .bw-mode { filter: grayscale(100%); }
+
+        /* --- Receipt Internal Structures --- */
+        .r-logo { max-width: 50%; max-height: 70px; object-fit: contain; margin: 0 auto; display: none; }
+        .r-header { text-align: center; }
+        .r-biz-name { font-size: 1.4em; font-weight: bold; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+        .r-info { font-size: 0.9em; text-align: center; line-height: 1.3; }
+        
+        .r-divider { border-bottom: 1px dashed #000; }
+        
+        .r-item-row { margin-bottom: 6px; }
+        .r-item-name { font-weight: bold; font-size: 0.95em; word-wrap: break-word; }
+        .r-item-details { display: flex; justify-content: space-between; font-size: 0.9em; }
+        
+        .r-totals { margin-top: 10px; }
+        .r-total-row { display: flex; justify-content: space-between; margin-bottom: 4px; font-size: 0.95em; }
+        .r-grand-total { font-weight: bold; font-size: 1.2em; border-top: 1px solid #000; padding-top: 6px; margin-top: 6px; }
+        
+        .r-footer { text-align: center; font-size: 0.85em; word-wrap: break-word; }
+        
+        #code-container { text-align: center; width: 100%; overflow: hidden; display: flex; justify-content: center; align-items: center; }
+        #qr-code-container img, #qr-code-container canvas { margin: 0 auto; max-width: 100%; }
+        
+        /* App Layout overrides */
+        .config-panel { height: 100vh; overflow-y: auto; background-color: #fff; border-right: 1px solid #dee2e6; }
+        .preview-panel { height: 100vh; overflow-y: auto; background-color: var(--bg-color); }
+        
+        /* Custom scrollbar for config */
+        .config-panel::-webkit-scrollbar { width: 6px; }
+        .config-panel::-webkit-scrollbar-thumb { background-color: #ccc; rounded: 4px; }
+    </style>
+</head>
+<body>
+
+<div class="container-fluid p-0">
+    <div class="row g-0">
+        <!-- Configuration Panel (Left) -->
+        <div class="col-md-5 col-lg-4 config-panel p-4">
+            <h4 class="mb-4 fw-bold text-primary">Receipt Builder</h4>
+            
+            <form id="config-form" onsubmit="event.preventDefault();">
+                
+                <!-- Business Info -->
+                <div class="card mb-3 shadow-sm border-0">
+                    <div class="card-header bg-light fw-bold text-secondary">Business Details</div>
+                    <div class="card-body">
+                        <div class="mb-2">
+                            <label class="form-label small">Logo Image</label>
+                            <input type="file" class="form-control form-control-sm" id="logo-upload" accept="image/*">
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small">Business Name</label>
+                            <input type="text" class="form-control form-control-sm" id="c_bizName" value="Super Store Inc.">
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small">Address</label>
+                            <input type="text" class="form-control form-control-sm" id="c_address" value="123 Main Street, City">
+                        </div>
+                        <div class="row g-2">
+                            <div class="col-6">
+                                <label class="form-label small">Phone</label>
+                                <input type="text" class="form-control form-control-sm" id="c_phone" value="(555) 123-4567">
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small">NIU / Tax ID</label>
+                                <input type="text" class="form-control form-control-sm" id="c_niu" value="TX-987654321">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Appearance & Layout Options -->
+                <div class="card mb-3 shadow-sm border-0">
+                    <div class="card-header bg-light fw-bold text-secondary">Design & Layout</div>
+                    <div class="card-body">
+                        <div class="row g-2 mb-3">
+                            <div class="col-6">
+                                <label class="form-label small">Theme Style</label>
+                                <select class="form-select form-select-sm" id="c_style">
+                                    <option value="style-classic">Classic POS</option>
+                                    <option value="style-modern">Modern Minimal</option>
+                                    <option value="style-bold">Bold Retail</option>
+                                    <option value="style-elegant">Elegant</option>
+                                <option value="style-compact">Ultra Compact</option>
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small">Receipt Width</label>
+                            <select class="form-select form-select-sm" id="c_width">
+                                <option value="80">80mm</option>
+                                <option value="90">90mm</option>
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small">Currency Symbol</label>
+                            <input type="text" class="form-control form-control-sm" id="c_currency" value="$">
+                        </div>
+                        <div class="col-6 d-flex align-items-end pb-1">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="c_decimals">
+                                <label class="form-check-label small" for="c_decimals">Show Decimals</label>
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small">Color Mode</label>
+                            <select class="form-select form-select-sm" id="c_colorMode">
+                                <option value="bw">Black & White</option>
+                                <option value="color">Color</option>
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small">Date</label>
+                            <input type="date" class="form-control form-control-sm" id="c_date">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small">Receipt Number</label>
+                                <input type="text" class="form-control form-control-sm" id="c_receiptNum">
+                            </div>
+                        </div>
+                        
+                        <hr class="text-muted">
+                        <h6 class="small fw-bold">Dynamic Spacing & Size Controls</h6>
+                        <div class="row g-2">
+                            <div class="col-6">
+                                <label class="form-label small mb-0">Base Text Size: <span id="val_fontSize">14</span>px</label>
+                                <input type="range" class="form-range" id="c_fontSize" min="10" max="24" value="14">
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small mb-0">Element Gap: <span id="val_gap">10</span>px</label>
+                                <input type="range" class="form-range" id="c_gap" min="0" max="30" value="10">
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small mb-0">Padding Top: <span id="val_pt">5</span>mm</label>
+                                <input type="range" class="form-range" id="c_padTop" min="0" max="30" value="5">
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small mb-0">Padding Bottom: <span id="val_pb">5</span>mm</label>
+                                <input type="range" class="form-range" id="c_padBottom" min="0" max="30" value="5">
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small mb-0">Padding X: <span id="val_px">5</span>mm</label>
+                                <input type="range" class="form-range" id="c_padX" min="0" max="20" value="5">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Items Section -->
+                <div class="card mb-3 shadow-sm border-0">
+                    <div class="card-header bg-light fw-bold text-secondary d-flex justify-content-between align-items-center">
+                        Items
+                        <button type="button" class="btn btn-sm btn-primary" id="btn-add-item">+ Add</button>
+                    </div>
+                    <div class="card-body p-2">
+                        <div class="table-responsive">
+                            <table class="table table-sm table-borderless mb-0">
+                                <thead>
+                                    <tr class="small text-muted">
+                                        <th style="width: 45%;">Name</th>
+                                        <th style="width: 20%;">Qty</th>
+                                        <th style="width: 25%;">Price</th>
+                                        <th style="width: 10%;"></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="items-table-body">
+                                    <tr>
+                                        <td><input type="text" class="form-control form-control-sm i-name" value="Coffee Beans"></td>
+                                        <td><input type="number" class="form-control form-control-sm i-qty" value="2" min="1"></td>
+                                        <td><input type="number" class="form-control form-control-sm i-price" value="12.50" step="0.01"></td>
+                                        <td><button type="button" class="btn btn-sm btn-outline-danger btn-remove">X</button></td>
+                                    </tr>
+                                    <tr>
+                                        <td><input type="text" class="form-control form-control-sm i-name" value="Espresso Mug"></td>
+                                        <td><input type="number" class="form-control form-control-sm i-qty" value="1" min="1"></td>
+                                        <td><input type="number" class="form-control form-control-sm i-price" value="8.00" step="0.01"></td>
+                                        <td><button type="button" class="btn btn-sm btn-outline-danger btn-remove">X</button></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Totals Section -->
+                <div class="card mb-3 shadow-sm border-0">
+                    <div class="card-header bg-light fw-bold text-secondary">Tax & Discount</div>
+                    <div class="card-body">
+                        <div class="row g-2">
+                            <div class="col-4">
+                                <label class="form-label small">Tax Rate (%)</label>
+                                <input type="number" class="form-control form-control-sm" id="c_tax" value="5" min="0" step="0.1">
+                            </div>
+                            <div class="col-4">
+                                <label class="form-label small">Discount</label>
+                                <input type="number" class="form-control form-control-sm" id="c_discount" value="0" min="0" step="0.1">
+                            </div>
+                            <div class="col-4">
+                                <label class="form-label small">Disc. Type</label>
+                                <select class="form-select form-select-sm" id="c_discountType">
+                                    <option value="fixed">Fixed</option>
+                                    <option value="percent">%</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Footer & Codes Section -->
+                <div class="card mb-4 shadow-sm border-0">
+                    <div class="card-header bg-light fw-bold text-secondary">Footer & Codes</div>
+                    <div class="card-body">
+                        <div class="mb-2">
+                            <label class="form-label small">Footer Message</label>
+                            <textarea class="form-control form-control-sm" id="c_footerMsg" rows="2">Thank you for shopping with us! Please come again.</textarea>
+                        </div>
+                        <div>
+                            <label class="form-label small">Generation Code (Bottom)</label>
+                            <select class="form-select form-select-sm" id="c_codeType">
+                                <option value="qr">QR Code</option>
+                                <option value="barcode">Barcode (Code128)</option>
+                                <option value="none">None</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+            </form>
+        </div>
+
+        <!-- Preview Panel (Right) -->
+        <div class="col-md-7 col-lg-8 preview-panel p-4 d-flex flex-column align-items-center">
+            
+            <div class="w-100 d-flex justify-content-between align-items-center mb-4" style="max-width: 90mm;">
+                <span class="text-muted small fw-bold">Live Preview (<span id="preview-label-width">80mm</span>)</span>
+                <button class="btn btn-success shadow" id="btn-download">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-download me-1" viewBox="0 0 16 16">
+                      <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z"/>
+                      <path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708l3 3z"/>
+                    </svg>
+                    Download PDF
+                </button>
+            </div>
+
+            <!-- THE ACTUAL RECEIPT DOM (Wrapper) -->
+            <div id="receipt-preview" class="receipt-wrapper style-classic">
+                
+                <img id="r_logo" class="r-logo gap-elem" src="" alt="Logo">
+                
+                <div class="r-header gap-elem">
+                    <div class="r-biz-name" id="r_bizName">Super Store Inc.</div>
+                    <div class="r-info" id="r_address">123 Main Street, City</div>
+                    <div class="r-info" id="r_phone">(555) 123-4567</div>
+                    <div class="r-info" id="r_niu">TX-987654321</div>
+                </div>
+
+                <div class="r-divider gap-elem"></div>
+
+                <div class="r-info gap-elem" style="text-align: left;">
+                    <div id="r_date"></div>
+                    <div id="r_receiptNum"></div>
+                </div>
+
+                <div class="r-divider gap-elem"></div>
+
+                <div id="r_items" class="gap-elem">
+                    <!-- Items dynamically injected here -->
+                </div>
+
+                <div class="r-divider gap-elem"></div>
+
+                <div class="r-totals gap-elem">
+                    <div class="r-total-row">
+                        <span>Subtotal</span>
+                        <span id="r_subtotal">$0.00</span>
+                    </div>
+                    <div class="r-total-row text-danger" id="r_discount_row">
+                        <span>Discount</span>
+                        <span id="r_discount">-$0.00</span>
+                    </div>
+                    <div class="r-total-row" id="r_tax_row" style="display: none;">
+                        <span>Tax</span>
+                        <span id="r_tax">$0.00</span>
+                    </div>
+                    <div class="r-total-row r-grand-total">
+                        <span>TOTAL</span>
+                        <span id="r_grandTotal">$0.00</span>
+                    </div>
+                </div>
+
+                <div class="r-divider gap-elem"></div>
+
+                <div class="r-footer gap-elem" id="r_footerMsg">
+                    Thank you for shopping with us! Please come again.
+                </div>
+                
+                <div id="code-container" class="gap-elem">
+                    <div id="qr-code-container"></div>
+                    <svg id="barcode-container" style="max-width: 100%;"></svg>
+                </div>
+                
+            </div>
+            <!-- End Receipt DOM -->
+
+        </div>
+    </div>
+</div>
+
+<!-- Bootstrap JS -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<!-- QRCode JS -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<!-- JsBarcode JS -->
+<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
+<!-- html2canvas JS -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<!-- jsPDF JS -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<script>
+    document.addEventListener('DOMContentLoaded', () => {
+        // Initialize Default Date
+        document.getElementById('c_date').valueAsDate = new Date();
+        
+        // Initialize Default Receipt Number
+        document.getElementById('c_receiptNum').value = '#' + Math.floor(Math.random() * 1000000);
+
+        // Global Event Delegation for all inputs in the form
+        document.getElementById('config-form').addEventListener('input', updateReceipt);
+        
+        // Width change listener
+        document.getElementById('c_width').addEventListener('change', (e) => {
+            const w = e.target.value;
+            document.getElementById('receipt-preview').style.setProperty('--r-width', w + 'mm');
+            document.getElementById('preview-label-width').textContent = w + 'mm';
+        });
+        
+        // Button actions
+        document.getElementById('btn-add-item').addEventListener('click', addItem);
+        document.getElementById('btn-download').addEventListener('click', downloadPDF);
+        document.getElementById('logo-upload').addEventListener('change', handleLogoUpload);
+
+        // Bind remove to initial static items
+        document.querySelectorAll('.btn-remove').forEach(btn => {
+            btn.addEventListener('click', handleRemoveItem);
+        });
+
+        // Trigger first render
+        updateReceipt();
+    });
+
+    let logoDataUrl = '';
+    function handleLogoUpload(e) {
+        const file = e.target.files[0];
+        if (file) {
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                logoDataUrl = event.target.result;
+                const rLogo = document.getElementById('r_logo');
+                rLogo.src = logoDataUrl;
+                rLogo.style.display = 'block';
+                updateReceipt();
+            };
+            reader.readAsDataURL(file);
+        } else {
+            document.getElementById('r_logo').style.display = 'none';
+            logoDataUrl = '';
+            updateReceipt();
+        }
+    }
+
+    function handleRemoveItem(e) {
+        e.target.closest('tr').remove();
+        updateReceipt();
+    }
+
+    function addItem() {
+        const tbody = document.getElementById('items-table-body');
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td><input type="text" class="form-control form-control-sm i-name" placeholder="Item Name"></td>
+            <td><input type="number" class="form-control form-control-sm i-qty" value="1" min="1"></td>
+            <td><input type="number" class="form-control form-control-sm i-price" value="0.00" step="0.01"></td>
+            <td><button type="button" class="btn btn-sm btn-outline-danger btn-remove">X</button></td>
+        `;
+        tbody.appendChild(tr);
+        // Bind remove listener to new button
+        tr.querySelector('.btn-remove').addEventListener('click', handleRemoveItem);
+        updateReceipt();
+    }
+
+    function updateReceipt() {
+        try {
+            // Helper to map input values directly to DOM nodes
+            const mapText = (sourceId, targetId, prefix = '') => {
+                const val = document.getElementById(sourceId).value.trim();
+                const target = document.getElementById(targetId);
+                target.textContent = val ? prefix + val : '';
+                target.style.display = val ? 'block' : 'none';
+            };
+
+            // 1. Text Info Mapping
+            mapText('c_bizName', 'r_bizName');
+            mapText('c_address', 'r_address');
+            mapText('c_phone', 'r_phone');
+            mapText('c_niu', 'r_niu');
+            mapText('c_date', 'r_date', 'Date: ');
+            mapText('c_footerMsg', 'r_footerMsg');
+            
+            const receiptNum = document.getElementById('c_receiptNum').value.trim();
+            document.getElementById('r_receiptNum').textContent = receiptNum ? 'Receipt: ' + receiptNum : '';
+            document.getElementById('r_receiptNum').style.display = receiptNum ? 'block' : 'none';
+
+            // 2. Formatting Helpers
+            const currency = document.getElementById('c_currency').value || '';
+            const showDecimals = document.getElementById('c_decimals').checked;
+            const formatMoney = (val) => {
+                const decimals = showDecimals ? 2 : 0;
+                let parts = val.toFixed(decimals).split('.');
+                parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+                return currency + parts.join('.');
+            };
+
+            // 3. Process Items & Subtotal
+            const tbody = document.getElementById('items-table-body');
+            const rItemsContainer = document.getElementById('r_items');
+            rItemsContainer.innerHTML = '';
+            
+            let subtotal = 0;
+
+            tbody.querySelectorAll('tr').forEach(row => {
+                const name = row.querySelector('.i-name').value.trim();
+                const qty = parseFloat(row.querySelector('.i-qty').value) || 0;
+                const price = parseFloat(row.querySelector('.i-price').value) || 0;
+                const total = qty * price;
+                subtotal += total;
+
+                if (name) {
+                    const itemDiv = document.createElement('div');
+                    itemDiv.className = 'r-item-row';
+                    itemDiv.innerHTML = `
+                        <div class="r-item-name">${name}</div>
+                        <div class="r-item-details">
+                            <span>${qty} x ${formatMoney(price)}</span>
+                            <span>${formatMoney(total)}</span>
+                        </div>
+                    `;
+                    rItemsContainer.appendChild(itemDiv);
+                }
+            });
+
+            // 4. Calculate Taxes & Discounts
+            const discountVal = parseFloat(document.getElementById('c_discount').value) || 0;
+            const discountType = document.getElementById('c_discountType').value;
+            let discountAmount = discountType === 'percent' ? subtotal * (discountVal / 100) : discountVal;
+            
+            const afterDiscount = subtotal - discountAmount;
+            const taxRate = parseFloat(document.getElementById('c_tax').value) || 0;
+            const taxAmount = afterDiscount * (taxRate / 100);
+            const grandTotal = afterDiscount + taxAmount;
+
+            // 5. Update Totals UI
+            document.getElementById('r_subtotal').textContent = formatMoney(subtotal);
+            
+            const rDiscountRow = document.getElementById('r_discount_row');
+            rDiscountRow.style.display = 'flex';
+            document.getElementById('r_discount').textContent = '-' + formatMoney(discountAmount);
+
+            const rTaxRow = document.getElementById('r_tax_row');
+            if (taxAmount > 0) {
+                rTaxRow.style.display = 'flex';
+                document.getElementById('r_tax').textContent = formatMoney(taxAmount);
+            } else {
+                rTaxRow.style.display = 'none';
+            }
+
+            document.getElementById('r_grandTotal').textContent = formatMoney(grandTotal);
+
+            // 6. Theme Styling
+            const previewWrapper = document.getElementById('receipt-preview');
+            const colorMode = document.getElementById('c_colorMode').value;
+            previewWrapper.className = `receipt-wrapper ${document.getElementById('c_style').value} ${colorMode === 'bw' ? 'bw-mode' : ''}`;
+
+            // 7. Dynamic Spacing
+            updateSpacing(previewWrapper);
+
+            // 8. Generate QR or Barcode
+            generateCodes(receiptNum);
+
+        } catch (e) {
+            console.error("Receipt Generation Error:", e);
+        }
+    }
+
+    function updateSpacing(wrapper = document.getElementById('receipt-preview')) {
+        const pt = document.getElementById('c_padTop').value;
+        const pb = document.getElementById('c_padBottom').value;
+        const px = document.getElementById('c_padX').value;
+        const gap = document.getElementById('c_gap').value;
+        const fontSize = document.getElementById('c_fontSize').value;
+
+        // Update labels
+        document.getElementById('val_pt').textContent = pt;
+        document.getElementById('val_pb').textContent = pb;
+        document.getElementById('val_px').textContent = px;
+        document.getElementById('val_gap').textContent = gap;
+        document.getElementById('val_fontSize').textContent = fontSize;
+
+        // Apply to CSS Variables on the receipt wrapper
+        wrapper.style.setProperty('--pad-t', pt + 'mm');
+        wrapper.style.setProperty('--pad-b', pb + 'mm');
+        wrapper.style.setProperty('--pad-x', px + 'mm');
+        wrapper.style.setProperty('--gap', gap + 'px');
+        
+        // Scale all typography proportionally 
+        wrapper.style.fontSize = fontSize + 'px';
+    }
+
+    function generateCodes(text) {
+        const type = document.getElementById('c_codeType').value;
+        const qrContainer = document.getElementById("qr-code-container");
+        const barcodeContainer = document.getElementById("barcode-container");
+        
+        qrContainer.innerHTML = ''; // Reset QR
+        qrContainer.style.display = 'none';
+        barcodeContainer.style.display = 'none';
+
+        if (!text || type === 'none') return;
+
+        if (type === 'qr') {
+            qrContainer.style.display = 'flex';
+            new QRCode(qrContainer, {
+                text: text,
+                width: 100,
+                height: 100,
+                colorDark : "#000000",
+                colorLight : "#ffffff",
+                correctLevel : QRCode.CorrectLevel.M
+            });
+        } else if (type === 'barcode') {
+            barcodeContainer.style.display = 'inline-block';
+            try {
+                JsBarcode("#barcode-container", text, {
+                    format: "CODE128",
+                    width: 1.5,
+                    height: 40,
+                    displayValue: false, // Don't show text below barcode to save vertical space
+                    margin: 0
+                });
+            } catch (err) {
+                console.error("Barcode Generation Error:", err);
+            }
+        }
+    }
+
+    function downloadPDF() {
+        const element = document.getElementById('receipt-preview');
+        const widthMm = parseInt(document.getElementById('c_width').value) || 80;
+        
+        // Use html2canvas and jsPDF directly for perfect single-page thermal receipt
+        html2canvas(element, { 
+            scale: 3, 
+            useCORS: true, 
+            backgroundColor: '#ffffff' 
+        }).then(canvas => {
+            // Apply true grayscale to the canvas pixels if BW is selected
+            if (document.getElementById('c_colorMode').value === 'bw') {
+                const ctx = canvas.getContext('2d');
+                const canvasData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                const pixels = canvasData.data;
+                for (let i = 0; i < pixels.length; i += 4) {
+                    // Calculate relative luminance
+                    const grayscale = (pixels[i] * 0.299) + (pixels[i + 1] * 0.587) + (pixels[i + 2] * 0.114);
+                    pixels[i] = grayscale;     // Red
+                    pixels[i + 1] = grayscale; // Green
+                    pixels[i + 2] = grayscale; // Blue
+                    // Alpha (pixels[i+3]) remains unchanged
+                }
+                ctx.putImageData(canvasData, 0, 0);
+            }
+
+            const imgDataURL = canvas.toDataURL('image/png');
+            
+            // Calculate height proportionally based on selected width
+            const imgWidth = widthMm;
+            const imgHeight = (canvas.height * imgWidth) / canvas.width;
+            
+            const { jsPDF } = window.jspdf;
+            const pdf = new jsPDF({
+                orientation: 'portrait',
+                unit: 'mm',
+                format: [imgWidth, imgHeight]
+            });
+            
+            pdf.addImage(imgDataURL, 'PNG', 0, 0, imgWidth, imgHeight);
+            pdf.save(`${document.getElementById('c_receiptNum').value || 'Receipt'}.pdf`);
+        }).catch(err => {
+            console.error("PDF Generation Error: ", err);
+        });
+    }
+</script>
+
+</body>
+</html>
