@@ -23,7 +23,7 @@
         .receipt-wrapper {
             background: #ffffff;
             width: var(--r-width, 80mm);
-            min-height: 100mm;
+            min-height: auto;
             margin: 0 auto;
             box-shadow: 0 10px 20px rgba(0,0,0,0.15);
             color: #000000;
@@ -628,11 +628,19 @@
         const element = document.getElementById('receipt-preview');
         const widthMm = parseInt(document.getElementById('c_width').value) || 80;
         
+        // Prevent html2canvas truncation for long receipts
+        const panel = document.querySelector('.preview-panel');
+        const origOverflow = panel.style.overflowY;
+        const origHeight = panel.style.height;
+        panel.style.overflowY = 'visible';
+        panel.style.height = 'auto';
+
         // Use html2canvas and jsPDF directly for perfect single-page thermal receipt
         html2canvas(element, { 
             scale: 3, 
             useCORS: true, 
-            backgroundColor: '#ffffff' 
+            backgroundColor: '#ffffff',
+            windowHeight: element.scrollHeight + 100
         }).then(canvas => {
             // Apply true grayscale to the canvas pixels if BW is selected
             if (document.getElementById('c_colorMode').value === 'bw') {
@@ -667,6 +675,10 @@
             pdf.save(`${document.getElementById('c_receiptNum').value || 'Receipt'}.pdf`);
         }).catch(err => {
             console.error("PDF Generation Error: ", err);
+        }).finally(() => {
+            // Restore panel styles
+            panel.style.overflowY = origOverflow;
+            panel.style.height = origHeight;
         });
     }
 </script>
