@@ -22,7 +22,7 @@ The **Thermal Receipt Generator** is a single-page HTML application (`thermal_re
 
 ## Usage
 
-Simply open `thermal_receipt_generator.html` in any modern web browser. No server setup or external dependencies are required—all required libraries (Bootstrap, QRCode.js, JsBarcode, html2canvas, jsPDF) are loaded via CDN.
+Simply open `index.html` in any modern web browser. No server setup or external dependencies are required—all required libraries (Bootstrap, QRCode.js, JsBarcode, html2canvas, jsPDF) are loaded via CDN.
 
 ## Credits & License
 
